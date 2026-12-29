@@ -1,6 +1,13 @@
 {
-  "item.myth.helmet": "Phoenix Helmet",
+  "item.myth.helmet": "Warden Blast Helmet",
   "item.myth.chestplate": "Phoenix Chestplate",
-  "item.myth.leggings": "Phoenix Leggings",
-  "item.myth.boots": "Phoenix Boots"
+  "item.myth.leggings": "Leap Leggings",
+  "item.myth.boots": "Meteor Boots",
+  "item.myth.mana_eye": "Mana Eye",
+  "key.category.myth.abilities": "Myth",
+  "key.myth.tnt": "Helmet: TNT circle",
+  "key.myth.wind": "Helmet: wind charges",
+  "key.myth.shields": "Chestplate: shields",
+  "key.myth.leap": "Leggings: leap",
+  "key.myth.slam": "Boots: meteors"
 }

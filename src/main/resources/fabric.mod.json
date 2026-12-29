@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "id": "myth",
-  "version": "0.1",
+  "version": "0.2",
   "name": "Myth",
   "environment": "*",
-  "entrypoints": { "main": ["me.server.myth.MythMod"] },
+  "entrypoints": { "main": ["me.server.myth.MythMod"], "client": ["me.server.myth.MythClient"] },
   "depends": { "fabricloader": ">=0.18.1", "minecraft": "1.21.11", "java": ">=21", "fabric-api": "*" }
 }

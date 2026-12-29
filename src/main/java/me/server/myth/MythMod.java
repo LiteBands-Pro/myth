@@ -1,32 +1,70 @@
 package me.server.myth;
 
+import com.mojang.serialization.Codec;
 import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.attachment.v1.AttachmentRegistry;
+import net.fabricmc.fabric.api.attachment.v1.AttachmentType;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.itemgroup.v1.ItemGroupEvents;
+import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.core.Registry;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.tags.ItemTags;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.item.PrimedTnt;
+import net.minecraft.world.entity.monster.Enemy;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.equipment.ArmorMaterial;
 import net.minecraft.world.item.equipment.ArmorType;
 import net.minecraft.world.item.equipment.EquipmentAssets;
+import net.minecraft.world.item.equipment.trim.ArmorTrim;
+import net.minecraft.world.item.equipment.trim.TrimMaterial;
+import net.minecraft.world.item.equipment.trim.TrimMaterials;
+import net.minecraft.world.item.equipment.trim.TrimPatterns;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Function;
 
 public class MythMod implements ModInitializer {
 
-    private static final long REVIVE_COOLDOWN = 20 * 60 * 1000L;
-    private final Map<UUID, Long> reviveReadyAt = new HashMap<>();
+    private static final AttachmentType<Integer> MANA = AttachmentRegistry.create(
+            id("mana"), b -> b.persistent(Codec.INT).copyOnDeath());
+    private static final AttachmentType<Integer> MAX_MANA = AttachmentRegistry.create(
+            id("max_mana"), b -> b.persistent(Codec.INT).copyOnDeath());
+    private static final AttachmentType<Long> REVIVE_AT = AttachmentRegistry.create(
+            id("revive_at"), b -> b.persistent(Codec.LONG).copyOnDeath());
 
     private static final ArmorMaterial PHOENIX = new ArmorMaterial(
             40,
@@ -36,39 +74,266 @@ public class MythMod implements ModInitializer {
             3.0f,
             0.1f,
             ItemTags.REPAIRS_NETHERITE_ARMOR,
-            ResourceKey.create(EquipmentAssets.ROOT_ID, Identifier.fromNamespaceAndPath("myth", "phoenix")));
+            ResourceKey.create(EquipmentAssets.ROOT_ID, id("phoenix")));
+
+    private static final class State {
+        boolean shieldsOn, noFall;
+        int shields = 3;
+        long shieldsBackAt, lastBreak;
+        final long[] readyAt = new long[5];
+        final List<Entity> displays = new ArrayList<>();
+
+        void hide() {
+            displays.forEach(Entity::discard);
+            displays.clear();
+        }
+    }
+
+    private final Map<UUID, State> states = new HashMap<>();
+    private Item helmet, chestplate, leggings, boots, manaEye;
+    private long ticks;
+
+    private static Identifier id(String path) {
+        return Identifier.fromNamespaceAndPath("myth", path);
+    }
+
+    private static Item register(String name, Function<Item.Properties, Item> factory) {
+        ResourceKey<Item> key = ResourceKey.create(Registries.ITEM, id(name));
+        return Registry.register(BuiltInRegistries.ITEM, key, factory.apply(new Item.Properties().setId(key)));
+    }
 
     private static Item armor(String name, ArmorType type) {
-        ResourceKey<Item> key = ResourceKey.create(Registries.ITEM, Identifier.fromNamespaceAndPath("myth", name));
-        Item item = new Item(new Item.Properties().setId(key).humanoidArmor(PHOENIX, type).fireResistant());
-        return Registry.register(BuiltInRegistries.ITEM, key, item);
+        return register(name, p -> new Item(p.humanoidArmor(PHOENIX, type).fireResistant()));
+    }
+
+    private final class ManaEye extends Item {
+        ManaEye(Item.Properties properties) {
+            super(properties);
+        }
+
+        @Override
+        public InteractionResult use(Level level, Player user, InteractionHand hand) {
+            if (user instanceof ServerPlayer player) {
+                int max = Math.min(1000, maxMana(player) + 5);
+                player.setAttached(MAX_MANA, max);
+                player.setAttached(MANA, Math.min(max, mana(player) + 5));
+                player.getItemInHand(hand).shrink(1);
+            }
+            return InteractionResult.SUCCESS;
+        }
+    }
+
+    private static int mana(ServerPlayer p) {
+        return p.getAttachedOrElse(MANA, 100);
+    }
+
+    private static int maxMana(ServerPlayer p) {
+        return p.getAttachedOrElse(MAX_MANA, 100);
+    }
+
+    private static boolean wears(ServerPlayer p, EquipmentSlot slot, Item item) {
+        return mana(p) > 0 && p.getItemBySlot(slot).is(item);
+    }
+
+    private State state(ServerPlayer p) {
+        return states.computeIfAbsent(p.getUUID(), k -> new State());
     }
 
     @Override
     public void onInitialize() {
-        Item helmet = armor("helmet", ArmorType.HELMET);
-        Item chestplate = armor("chestplate", ArmorType.CHESTPLATE);
-        Item leggings = armor("leggings", ArmorType.LEGGINGS);
-        Item boots = armor("boots", ArmorType.BOOTS);
+        helmet = armor("helmet", ArmorType.HELMET);
+        chestplate = armor("chestplate", ArmorType.CHESTPLATE);
+        leggings = armor("leggings", ArmorType.LEGGINGS);
+        boots = armor("boots", ArmorType.BOOTS);
+        manaEye = register("mana_eye", ManaEye::new);
 
         ItemGroupEvents.modifyEntriesEvent(CreativeModeTabs.COMBAT).register(tab -> {
             tab.accept(helmet);
             tab.accept(chestplate);
             tab.accept(leggings);
             tab.accept(boots);
+            tab.accept(manaEye);
         });
 
-        // العنقاء: ترجع للحياة كل 20 دقيقة
-        ServerLivingEntityEvents.ALLOW_DEATH.register((entity, source, amount) -> {
-            if (!(entity instanceof ServerPlayer player)
-                    || !player.getItemBySlot(EquipmentSlot.CHEST).is(chestplate)) return true;
+        PayloadTypeRegistry.playC2S().register(AbilityPayload.TYPE, AbilityPayload.CODEC);
+        ServerPlayNetworking.registerGlobalReceiver(AbilityPayload.TYPE,
+                (payload, context) -> use(context.player(), payload.ability()));
+
+        ServerTickEvents.END_SERVER_TICK.register(server -> {
+            ticks++;
+            for (ServerPlayer player : server.getPlayerList().getPlayers()) tick(player);
+        });
+        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> state(handler.getPlayer()).hide());
+        ServerLifecycleEvents.SERVER_STOPPING.register(server -> states.values().forEach(State::hide));
+
+        ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> {
+            if (!(entity instanceof ServerPlayer player)) return true;
+            State s = state(player);
+            if (s.noFall && source.is(DamageTypeTags.IS_FALL)) {
+                s.noFall = false;
+                return false;
+            }
+            // ما تتأذاش من الانفجارات تاعك
+            if (source.getEntity() == player && source.is(DamageTypeTags.IS_EXPLOSION)
+                    && (wears(player, EquipmentSlot.HEAD, helmet) || wears(player, EquipmentSlot.FEET, boots))) {
+                return false;
+            }
+            if (!wears(player, EquipmentSlot.CHEST, chestplate)) return true;
+            if (source.is(DamageTypeTags.IS_FIRE)) return false;
+            if (!s.shieldsOn || s.shields == 0 || source.getEntity() == null) return true;
             long now = System.currentTimeMillis();
-            if (now < reviveReadyAt.getOrDefault(player.getUUID(), 0L)) return true;
-            reviveReadyAt.put(player.getUUID(), now + REVIVE_COOLDOWN);
+            if (source.getDirectEntity() instanceof LivingEntity attacker
+                    && attacker.getMainHandItem().is(ItemTags.AXES) && now - s.lastBreak > 500) {
+                s.lastBreak = now;
+                if (s.shields == 3) s.shieldsBackAt = now + 120_000L;
+                s.shields--;
+                sound(player, SoundEvents.SHIELD_BREAK.value());
+            }
+            return false;
+        });
+
+        // العنقاء
+        ServerLivingEntityEvents.ALLOW_DEATH.register((entity, source, amount) -> {
+            if (!(entity instanceof ServerPlayer player) || !wears(player, EquipmentSlot.CHEST, chestplate)) return true;
+            long now = System.currentTimeMillis();
+            if (now < player.getAttachedOrElse(REVIVE_AT, 0L)) return true;
+            player.setAttached(REVIVE_AT, now + 20 * 60 * 1000L);
             player.setHealth(player.getMaxHealth());
             player.clearFire();
+            player.level().sendParticles(ParticleTypes.FLAME,
+                    player.getX(), player.getY() + 1, player.getZ(), 200, 0.5, 1, 0.5, 0.1);
             player.displayClientMessage(Component.literal("Phoenix!"), true);
             return false;
         });
+
+        ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
+            if (entity instanceof Enemy && source.getEntity() instanceof ServerPlayer
+                    && entity.level() instanceof ServerLevel level && entity.getRandom().nextFloat() < 0.2f) {
+                entity.spawnAtLocation(level, new ItemStack(manaEye));
+            }
+        });
+    }
+
+    private static void sound(ServerPlayer p, net.minecraft.sounds.SoundEvent event) {
+        p.level().playSound(null, p.getX(), p.getY(), p.getZ(), event, SoundSource.PLAYERS, 1f, 1f);
+    }
+
+    // تلوينة الواردن بلون خاص لكل قطعة
+    private void trim(ServerPlayer p, ItemStack stack, ResourceKey<TrimMaterial> material) {
+        if (stack.has(DataComponents.TRIM)) return;
+        var access = p.level().registryAccess();
+        stack.set(DataComponents.TRIM, new ArmorTrim(
+                access.lookupOrThrow(Registries.TRIM_MATERIAL).getOrThrow(material),
+                access.lookupOrThrow(Registries.TRIM_PATTERN).getOrThrow(TrimPatterns.WARD)));
+    }
+
+    private void tick(ServerPlayer p) {
+        for (EquipmentSlot slot : EquipmentSlot.values()) {
+            ItemStack stack = p.getItemBySlot(slot);
+            if (stack.is(helmet)) trim(p, stack, TrimMaterials.GOLD);
+            else if (stack.is(chestplate)) trim(p, stack, TrimMaterials.REDSTONE);
+            else if (stack.is(leggings)) trim(p, stack, TrimMaterials.EMERALD);
+            else if (stack.is(boots)) trim(p, stack, TrimMaterials.AMETHYST);
+        }
+        if (ticks % 20 == 0) {
+            int value = Math.min(maxMana(p), mana(p) + 1);
+            p.setAttached(MANA, value);
+            if (p.getItemBySlot(EquipmentSlot.HEAD).is(helmet) || p.getItemBySlot(EquipmentSlot.CHEST).is(chestplate)
+                    || p.getItemBySlot(EquipmentSlot.LEGS).is(leggings) || p.getItemBySlot(EquipmentSlot.FEET).is(boots)) {
+                p.displayClientMessage(Component.literal("Mana " + value + " / " + maxMana(p)), true);
+            }
+        }
+
+        State s = state(p);
+        if (s.shields < 3 && System.currentTimeMillis() >= s.shieldsBackAt) s.shields = 3;
+        if (!p.isAlive() || !s.shieldsOn || !wears(p, EquipmentSlot.CHEST, chestplate)) {
+            s.hide();
+            return;
+        }
+        ServerLevel level = p.level();
+        if (s.displays.stream().anyMatch(d -> d.isRemoved() || d.level() != level)) s.hide();
+        while (s.displays.size() > s.shields) s.displays.remove(s.displays.size() - 1).discard();
+        while (s.displays.size() < s.shields) {
+            Entity display = EntityType.ITEM_DISPLAY.create(level, EntitySpawnReason.TRIGGERED);
+            if (display == null) return;
+            display.getSlot(0).set(new ItemStack(Items.SHIELD));
+            display.setPos(p.getX(), p.getY() + 1, p.getZ());
+            level.addFreshEntity(display);
+            s.displays.add(display);
+        }
+        for (int i = 0; i < s.displays.size(); i++) {
+            double a = ticks * 0.12 + i * 2 * Math.PI / s.displays.size();
+            Entity display = s.displays.get(i);
+            display.setPos(p.getX() + Math.cos(a) * 1.2, p.getY() + 1, p.getZ() + Math.sin(a) * 1.2);
+            display.setYRot((float) Math.toDegrees(a) - 90);
+        }
+    }
+
+    private boolean ready(ServerPlayer p, State s, int ability, int seconds) {
+        long now = System.currentTimeMillis();
+        if (now < s.readyAt[ability]) {
+            p.displayClientMessage(Component.literal("Cooldown: " + ((s.readyAt[ability] - now) / 1000 + 1) + "s"), true);
+            return false;
+        }
+        s.readyAt[ability] = now + seconds * 1000L;
+        return true;
+    }
+
+    private void use(ServerPlayer p, int ability) {
+        if (!p.isAlive() || p.isSpectator()) return;
+        State s = state(p);
+        ServerLevel level = p.level();
+
+        if (ability == 0 && wears(p, EquipmentSlot.HEAD, helmet) && ready(p, s, 0, 60)) {
+            for (int i = 0; i < 8; i++) {
+                double a = i * Math.PI / 4;
+                PrimedTnt tnt = new PrimedTnt(level, p.getX() + Math.cos(a) * 4, p.getY() + 0.5,
+                        p.getZ() + Math.sin(a) * 4, p);
+                tnt.setFuse(30);
+                level.addFreshEntity(tnt);
+            }
+        } else if (ability == 1 && wears(p, EquipmentSlot.HEAD, helmet) && ready(p, s, 1, 60)) {
+            Vec3 look = p.getLookAngle();
+            for (int i = 0; i < 20; i++) {
+                Vec3 spread = new Vec3(p.getRandom().nextDouble() - 0.5, p.getRandom().nextDouble() - 0.5,
+                        p.getRandom().nextDouble() - 0.5).scale(0.25);
+                shoot(p, EntityType.WIND_CHARGE, p.getEyePosition().add(look), look.scale(1.4).add(spread));
+            }
+        } else if (ability == 2 && wears(p, EquipmentSlot.CHEST, chestplate)) {
+            s.shieldsOn = !s.shieldsOn;
+            p.displayClientMessage(Component.literal(s.shieldsOn ? "Shields ON" : "Shields OFF"), true);
+        } else if (ability == 3 && wears(p, EquipmentSlot.LEGS, leggings) && ready(p, s, 3, 50)) {
+            push(p, 5);
+            Vec3 look = p.getLookAngle();
+            p.setDeltaMovement(look.x * 0.5, 1.0, look.z * 0.5);
+            p.hurtMarked = true;
+            s.noFall = true;
+        } else if (ability == 4 && wears(p, EquipmentSlot.FEET, boots) && ready(p, s, 4, 60)) {
+            push(p, 8);
+            sound(p, SoundEvents.GENERIC_EXPLODE.value());
+            for (int i = 0; i < 8; i++) {
+                Vec3 sky = new Vec3(p.getX() + p.getRandom().nextDouble() * 16 - 8, p.getY() + 25 + i * 2,
+                        p.getZ() + p.getRandom().nextDouble() * 16 - 8);
+                shoot(p, EntityType.FIREBALL, sky, new Vec3(0, -1, 0));
+            }
+        }
+    }
+
+    private void shoot(ServerPlayer owner, EntityType<?> type, Vec3 from, Vec3 velocity) {
+        Entity entity = type.create(owner.level(), EntitySpawnReason.TRIGGERED);
+        if (entity == null) return;
+        entity.setPos(from.x, from.y, from.z);
+        entity.setDeltaMovement(velocity);
+        if (entity instanceof Projectile projectile) projectile.setOwner(owner);
+        owner.level().addFreshEntity(entity);
+    }
+
+    private void push(ServerPlayer p, double radius) {
+        for (LivingEntity other : p.level().getEntitiesOfClass(LivingEntity.class,
+                p.getBoundingBox().inflate(radius, 3, radius), e -> e != p)) {
+            Vec3 away = other.position().subtract(p.position()).multiply(1, 0, 1).normalize().scale(1.3);
+            other.setDeltaMovement(away.x, 0.7, away.z);
+            other.hurtMarked = true;
+        }
     }
 }
