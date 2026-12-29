@@ -1,0 +1,80 @@
+package me.server.myth;
+
+import net.minecraft.ChatFormatting;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.SimpleMenuProvider;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.inventory.ChestMenu;
+import net.minecraft.world.inventory.ClickType;
+import net.minecraft.world.inventory.MenuType;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.ItemLore;
+
+import java.util.Arrays;
+
+public class GuideMenu extends ChestMenu {
+    private static final int CLOSE_SLOT = 35;
+
+    private GuideMenu(int syncId, Inventory inventory, SimpleContainer container) {
+        super(MenuType.GENERIC_9x4, syncId, inventory, container, 4);
+    }
+
+    public static void open(ServerPlayer player, Item helmet, Item chestplate, Item leggings, Item boots) {
+        SimpleContainer c = new SimpleContainer(36);
+        row(c, 0, helmet,
+                info("TNT Circle", "Press R", "TNT around you, it won't hurt you", "Cooldown: 60s"),
+                info("Wind Burst", "Press G", "20 wind charges where you look", "Cooldown: 60s"));
+        row(c, 1, chestplate,
+                info("Phoenix", "Automatic", "Revive on the spot with your items", "Cooldown: 20 min"),
+                info("Orbit Shields", "Press H", "3 shields, only axes break them", "Recharge: 2 min"));
+        row(c, 2, leggings,
+                info("Great Leap", "Press J", "Jump high and push enemies away", "Cooldown: 50s"),
+                info("Safe Landing", "Automatic", "No fall damage after a leap"));
+        row(c, 3, boots,
+                info("Meteor Strike", "Press K", "Push enemies and call meteors", "Cooldown: 60s"),
+                info("Blast Proof", "Automatic", "Your own meteors won't hurt you"));
+        ItemStack close = new ItemStack(Items.BARRIER);
+        close.set(DataComponents.CUSTOM_NAME, Component.literal("Close").withStyle(ChatFormatting.RED));
+        c.setItem(CLOSE_SLOT, close);
+
+        player.openMenu(new SimpleMenuProvider(
+                (syncId, inventory, p) -> new GuideMenu(syncId, inventory, c),
+                Component.literal("Myth Guide")));
+    }
+
+    private static void row(SimpleContainer c, int row, Item armor, ItemStack first, ItemStack second) {
+        c.setItem(row * 9, new ItemStack(armor));
+        c.setItem(row * 9 + 1, first);
+        c.setItem(row * 9 + 2, second);
+    }
+
+    private static ItemStack info(String title, String... lines) {
+        ItemStack pane = new ItemStack(Items.LIME_STAINED_GLASS_PANE);
+        pane.set(DataComponents.CUSTOM_NAME, Component.literal(title).withStyle(ChatFormatting.GREEN));
+        pane.set(DataComponents.LORE, new ItemLore(Arrays.stream(lines)
+                .map(line -> (Component) Component.literal(line).withStyle(ChatFormatting.GRAY))
+                .toList()));
+        return pane;
+    }
+
+    // للقراءة فقط: ما تقدر تاخد والو
+    @Override
+    public void clicked(int slot, int button, ClickType type, Player player) {
+        if (slot == CLOSE_SLOT && player instanceof ServerPlayer serverPlayer) {
+            serverPlayer.closeContainer();
+            return;
+        }
+        sendAllDataToRemote();
+    }
+
+    @Override
+    public ItemStack quickMoveStack(Player player, int slot) {
+        return ItemStack.EMPTY;
+    }
+}

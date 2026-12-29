@@ -40,6 +40,7 @@ import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.ToolMaterial;
 import net.minecraft.world.item.equipment.ArmorMaterial;
 import net.minecraft.world.item.equipment.ArmorType;
 import net.minecraft.world.item.equipment.EquipmentAssets;
@@ -90,7 +91,7 @@ public class MythMod implements ModInitializer {
     }
 
     private final Map<UUID, State> states = new HashMap<>();
-    private Item helmet, chestplate, leggings, boots, manaEye;
+    private Item helmet, chestplate, leggings, boots, manaEye, guideBook, voidSword, soulSword, stormKatana;
     private long ticks;
 
     private static Identifier id(String path) {
@@ -123,6 +124,24 @@ public class MythMod implements ModInitializer {
         }
     }
 
+    private final class GuideBook extends Item {
+        GuideBook(Item.Properties properties) {
+            super(properties);
+        }
+
+        @Override
+        public InteractionResult use(Level level, Player user, InteractionHand hand) {
+            if (user instanceof ServerPlayer player) {
+                GuideMenu.open(player, helmet, chestplate, leggings, boots);
+            }
+            return InteractionResult.SUCCESS;
+        }
+    }
+
+    private static Item sword(String name) {
+        return register(name, p -> new Item(p.sword(ToolMaterial.NETHERITE, 3.0f, -2.4f).fireResistant()));
+    }
+
     private static int mana(ServerPlayer p) {
         return p.getAttachedOrElse(MANA, 100);
     }
@@ -146,6 +165,10 @@ public class MythMod implements ModInitializer {
         leggings = armor("leggings", ArmorType.LEGGINGS);
         boots = armor("boots", ArmorType.BOOTS);
         manaEye = register("mana_eye", ManaEye::new);
+        guideBook = register("guide_book", p -> new GuideBook(p.stacksTo(1)));
+        voidSword = sword("void_sword");
+        soulSword = sword("soul_sword");
+        stormKatana = sword("storm_katana");
 
         ItemGroupEvents.modifyEntriesEvent(CreativeModeTabs.COMBAT).register(tab -> {
             tab.accept(helmet);
@@ -153,6 +176,10 @@ public class MythMod implements ModInitializer {
             tab.accept(leggings);
             tab.accept(boots);
             tab.accept(manaEye);
+            tab.accept(guideBook);
+            tab.accept(voidSword);
+            tab.accept(soulSword);
+            tab.accept(stormKatana);
         });
 
         PayloadTypeRegistry.playC2S().register(AbilityPayload.TYPE, AbilityPayload.CODEC);

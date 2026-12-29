@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "myth",
-  "version": "0.2",
+  "version": "0.3",
   "name": "Myth",
   "environment": "*",
   "entrypoints": { "main": ["me.server.myth.MythMod"], "client": ["me.server.myth.MythClient"] },
