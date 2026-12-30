@@ -1,0 +1,13 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "equipment",
+  "ingredients": [
+    "minecraft:wither_skeleton_skull",
+    "minecraft:gold_block",
+    "myth:mana_eye"
+  ],
+  "result": {
+    "id": "myth:guardian_sigil",
+    "count": 1
+  }
+}

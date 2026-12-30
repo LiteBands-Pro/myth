@@ -1,0 +1,13 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "equipment",
+  "ingredients": [
+    "minecraft:netherite_sword",
+    "minecraft:redstone_block",
+    "myth:myth_core"
+  ],
+  "result": {
+    "id": "myth:blood_reaper",
+    "count": 1
+  }
+}

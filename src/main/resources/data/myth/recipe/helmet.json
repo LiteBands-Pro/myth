@@ -1,0 +1,14 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "equipment",
+  "ingredients": [
+    "minecraft:netherite_helmet",
+    "minecraft:tnt",
+    "minecraft:breeze_rod",
+    "myth:mana_eye"
+  ],
+  "result": {
+    "id": "myth:helmet",
+    "count": 1
+  }
+}

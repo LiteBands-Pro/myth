@@ -1,0 +1,13 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "equipment",
+  "ingredients": [
+    "minecraft:skeleton_skull",
+    "minecraft:magma_block",
+    "myth:mana_eye"
+  ],
+  "result": {
+    "id": "myth:inferno_sigil",
+    "count": 1
+  }
+}

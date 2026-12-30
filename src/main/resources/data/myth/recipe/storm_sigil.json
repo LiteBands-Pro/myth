@@ -1,0 +1,13 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "equipment",
+  "ingredients": [
+    "minecraft:skeleton_skull",
+    "minecraft:lightning_rod",
+    "myth:mana_eye"
+  ],
+  "result": {
+    "id": "myth:storm_sigil",
+    "count": 1
+  }
+}

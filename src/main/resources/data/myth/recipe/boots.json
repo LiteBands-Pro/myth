@@ -1,0 +1,14 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "equipment",
+  "ingredients": [
+    "minecraft:netherite_boots",
+    "minecraft:fire_charge",
+    "minecraft:magma_block",
+    "myth:mana_eye"
+  ],
+  "result": {
+    "id": "myth:boots",
+    "count": 1
+  }
+}

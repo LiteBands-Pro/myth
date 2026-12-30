@@ -1,0 +1,13 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "equipment",
+  "ingredients": [
+    "minecraft:netherite_boots",
+    "minecraft:lightning_rod",
+    "myth:shadow_shard"
+  ],
+  "result": {
+    "id": "myth:storm_boots",
+    "count": 1
+  }
+}

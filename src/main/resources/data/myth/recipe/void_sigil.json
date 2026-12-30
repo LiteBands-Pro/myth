@@ -1,0 +1,13 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "equipment",
+  "ingredients": [
+    "minecraft:skeleton_skull",
+    "minecraft:ender_eye",
+    "myth:mana_eye"
+  ],
+  "result": {
+    "id": "myth:void_sigil",
+    "count": 1
+  }
+}

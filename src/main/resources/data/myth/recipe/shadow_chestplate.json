@@ -1,0 +1,13 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "equipment",
+  "ingredients": [
+    "minecraft:netherite_chestplate",
+    "myth:shadow_shard",
+    "minecraft:echo_shard"
+  ],
+  "result": {
+    "id": "myth:shadow_chestplate",
+    "count": 1
+  }
+}

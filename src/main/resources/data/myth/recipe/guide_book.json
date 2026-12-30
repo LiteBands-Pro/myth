@@ -1,0 +1,12 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "equipment",
+  "ingredients": [
+    "minecraft:book",
+    "minecraft:diamond"
+  ],
+  "result": {
+    "id": "myth:guide_book",
+    "count": 1
+  }
+}

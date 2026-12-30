@@ -1,0 +1,13 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "equipment",
+  "ingredients": [
+    "minecraft:diamond_boots",
+    "minecraft:blue_ice",
+    "myth:mana_eye"
+  ],
+  "result": {
+    "id": "myth:frost_boots",
+    "count": 1
+  }
+}

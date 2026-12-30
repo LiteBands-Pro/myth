@@ -1,0 +1,13 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "equipment",
+  "ingredients": [
+    "minecraft:totem_of_undying",
+    "minecraft:golden_apple",
+    "myth:mana_eye"
+  ],
+  "result": {
+    "id": "myth:healing_charm",
+    "count": 1
+  }
+}

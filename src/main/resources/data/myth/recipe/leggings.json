@@ -1,0 +1,14 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "equipment",
+  "ingredients": [
+    "minecraft:netherite_leggings",
+    "minecraft:rabbit_foot",
+    "minecraft:slime_block",
+    "myth:mana_eye"
+  ],
+  "result": {
+    "id": "myth:leggings",
+    "count": 1
+  }
+}
