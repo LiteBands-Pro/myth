@@ -7,10 +7,14 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import org.lwjgl.glfw.GLFW;
 
 public class MythClient implements ClientModInitializer {
+    private boolean f5Down, altDown;
+
     @Override
     public void onInitializeClient() {
         for (int i = 0; i < MythMod.BOSS_IDS.length; i++) {
@@ -25,8 +29,7 @@ public class MythClient implements ClientModInitializer {
         boolean[] holding = {false};
         KeyMapping[] keys = new KeyMapping[names.length];
         for (int i = 0; i < names.length; i++) {
-            keys[i] = KeyBindingHelper.registerKeyBinding(
-                    new KeyMapping("key.myth." + names[i], InputConstants.Type.KEYSYM, codes[i], category));
+            keys[i] = key(names[i], codes[i], category);
         }
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             // الثقب الأسود: كي تطلق B ينفجر
@@ -37,7 +40,37 @@ public class MythClient implements ClientModInitializer {
                 while (keys[i].consumeClick()) {
                     if (client.player != null) ClientPlayNetworking.send(new AbilityPayload(i));
                 }
+                if (down && !f5Down && client.screen == null) send(10);
             }
+            f5Down = down;
         });
+
+        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            if (client.player == null) return;
+            for (int i = 0; i < keys.length; i++) {
+                while (keys[i].consumeClick()) send(i);
+            }
+            boolean down = activate.isDown() && holdsSword(client);
+            if (down && !altDown) send(11);
+            if (!down && altDown) send(12);
+            altDown = down;
+        });
+    }
+
+    private static KeyMapping key(String name, int code, KeyMapping.Category category) {
+        return KeyBindingHelper.registerKeyBinding(
+                new KeyMapping("key.myth." + name, InputConstants.Type.KEYSYM, code, category));
+    }
+
+    private static void send(int ability) {
+        ClientPlayNetworking.send(new AbilityPayload(ability));
+    }
+
+    private static boolean holdsSword(Minecraft client) {
+        if (client.player == null) return false;
+        Identifier id = BuiltInRegistries.ITEM.getKey(client.player.getMainHandItem().getItem());
+        return id.getNamespace().equals("myth")
+                && (id.getPath().equals("void_sword") || id.getPath().equals("soul_sword")
+                || id.getPath().equals("storm_katana"));
     }
 }

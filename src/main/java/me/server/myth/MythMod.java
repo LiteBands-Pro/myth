@@ -10,6 +10,7 @@ import net.fabricmc.fabric.api.attachment.v1.AttachmentType;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.itemgroup.v1.FabricItemGroup;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
@@ -233,6 +234,9 @@ public class MythMod implements ModInitializer {
         leggings = armor("leggings", ArmorType.LEGGINGS);
         boots = armor("boots", ArmorType.BOOTS);
         manaEye = register("mana_eye", ManaEye::new);
+        for (String beast : new String[]{"rabbit", "bird", "wolf_fire", "wolf_ice", "wolf_merged", "armor", "magma", "spirit", "hand_right", "hand_left", "roots"}) {
+            register("beast_" + beast, Item::new); // أشكال الوحوش (مخفية)
+        }
         guideBook = register("guide_book", p -> new GuideBook(p.stacksTo(1)));
         voidSword = sword("void_sword");
         soulSword = sword("soul_sword");
@@ -330,9 +334,13 @@ public class MythMod implements ModInitializer {
             ticks++;
             animations.removeIf(a -> !a.test((int) ticks));
             for (ServerPlayer player : server.getPlayerList().getPlayers()) tick(player);
+            swords.tickSkins();
         });
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> state(handler.getPlayer()).hide());
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> states.values().forEach(State::hide));
+
+        PlayerBlockBreakEvents.BEFORE.register((level, player, pos, state, blockEntity) ->
+                !swords.isDomainBlock(level, pos));
 
         ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> {
             if (!(entity instanceof ServerPlayer player)) return true;
@@ -439,7 +447,10 @@ public class MythMod implements ModInitializer {
                     || p.getMainHandItem().is(sunSpear) || p.getMainHandItem().is(shadowDagger)
                     || p.getMainHandItem().is(dragonAxe) || p.getMainHandItem().is(bloodReaper) || p.getMainHandItem().is(earthBreaker)
                     || p.getItemBySlot(EquipmentSlot.LEGS).is(leggings) || p.getItemBySlot(EquipmentSlot.FEET).is(boots)) {
-                p.displayClientMessage(Component.literal("Mana " + value + " / " + maxMana(p)), true);
+                String[] names = skills(p);
+                String skill = names == null ? ""
+                        : "  |  " + names[state(p).selected.getOrDefault(skillKey(p), 0) % names.length];
+                p.displayClientMessage(Component.literal("Mana " + value + " / " + maxMana(p) + skill), true);
             }
         }
 
