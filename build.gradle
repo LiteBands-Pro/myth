@@ -2,7 +2,7 @@ plugins {
     id 'fabric-loom' version '1.14-SNAPSHOT'
 }
 
-version = '0.6'
+version = '1.4'
 
 dependencies {
     minecraft 'com.mojang:minecraft:1.21.11'

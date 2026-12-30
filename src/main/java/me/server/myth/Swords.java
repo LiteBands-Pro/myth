@@ -3,6 +3,9 @@ package me.server.myth;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentRegistry;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentType;
 import com.mojang.serialization.Codec;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
@@ -18,6 +21,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.phys.Vec3;
@@ -39,6 +43,7 @@ public class Swords {
 
     private record Missile(Vec3[] pos, LivingEntity target, long until) {}
     private record Root(LivingEntity entity, Vec3 pos, long until) {}
+    private record Prop(Entity display, long until) {}
 
     private static final class Data {
         int souls, beast;
@@ -52,15 +57,25 @@ public class Swords {
         final List<Mob> golems = new ArrayList<>();
         final List<Missile> missiles = new ArrayList<>();
         final List<Root> roots = new ArrayList<>();
+        final List<Mob> hands = new ArrayList<>();
+        long handsAt;
+        double liftFrom;
+        boolean lifted;
         final long[] deadUntil = new long[5];
         int rabbits = 20, golemStock = 2;
         long rabbitsBackAt, golemsBackAt, warriorsUntil, spiritsUntil, healUntil, lastHit, lastStrike, magmaAt;
         LivingEntity target, grabbed, strike;
         long grabbedAt;
-        Vec3 domain;
-        ServerLevel domainLevel;
-        long domainUntil, domainReadyAt;
+        Domain domain;
+        boolean domainInRain;
+        final List<LivingEntity> trapped = new ArrayList<>();
+        long domainUntil, domainReadyAt, domainOpenedAt;
     }
+
+    // الشكل الخاص: الوحش مخفي، والموديل تاعنا يتبعو
+    private record Skin(Entity display, int height, long born) {}
+    private final Map<Mob, Skin> skins = new HashMap<>();
+    private final List<Prop> props = new ArrayList<>();
 
     private final MythMod mod;
     private final Map<UUID, Data> all = new HashMap<>();
@@ -113,7 +128,7 @@ public class Swords {
 
     boolean isMinionOf(ServerPlayer p, Entity e) {
         Data d = data(p);
-        return d.beasts.contains(e) || d.warriors.contains(e) || d.spirits.contains(e) || d.golems.contains(e);
+        return d.hands.contains(e) || d.beasts.contains(e) || d.warriors.contains(e) || d.spirits.contains(e) || d.golems.contains(e);
     }
 
     private LivingEntity findTarget(ServerPlayer p, Data d) {
@@ -128,6 +143,16 @@ public class Swords {
         return best;
     }
 
+    private LivingEntity weakest(ServerPlayer p, Data d, LivingEntity fallback) {
+        LivingEntity best = fallback;
+        for (LivingEntity e : p.level().getEntitiesOfClass(LivingEntity.class, p.getBoundingBox().inflate(20),
+                e -> e != p && e.isAlive() && (e instanceof Enemy || e instanceof ServerPlayer))) {
+            if (isMinionOf(p, e) || (e instanceof ServerPlayer other && (other.isCreative() || other.isSpectator()))) continue;
+            if (best == null || e.getHealth() < best.getHealth()) best = e;
+        }
+        return best;
+    }
+
     private void command(ServerPlayer p, List<Mob> list, LivingEntity target, float damage, long ticks) {
         list.removeIf(m -> !m.isAlive());
         for (Mob mob : new ArrayList<>(list)) {
@@ -135,7 +160,9 @@ public class Swords {
                 mob.discard();
                 continue;
             }
+            mob.clearFire();
             mob.setTarget(target);
+            if (mob.distanceToSqr(p) > 400) mob.teleportTo(p.getX(), p.getY(), p.getZ());
             if (target == null) {
                 if (ticks % 10 == 0 && mob.distanceToSqr(p) > 25) mob.getNavigation().moveTo(p, 1.3);
                 continue;
@@ -159,6 +186,88 @@ public class Swords {
                 p.getBoundingBox().move(at.subtract(p.position())).inflate(2), e -> e != p && !isMinionOf(p, e))) {
             e.hurtServer(level, level.damageSources().indirectMagic(p, p), damage);
         }
+    }
+
+    private void skin(Mob mob, String name) {
+        if (mob == null) return;
+        int height = switch (name) {
+            case "rabbit" -> 18;
+            case "bird" -> 19;
+            case "wolf_fire", "wolf_ice" -> 24;
+            case "wolf_merged" -> 31;
+            case "armor" -> 36;
+            case "spirit" -> 37;
+            case "hand_right", "hand_left" -> 39;
+            default -> 47;
+        };
+        ServerLevel level = (ServerLevel) mob.level();
+        Entity display = EntityType.ITEM_DISPLAY.create(level, EntitySpawnReason.TRIGGERED);
+        if (display == null) return;
+        display.getSlot(0).set(new ItemStack(BuiltInRegistries.ITEM.getValue(
+                Identifier.fromNamespaceAndPath("myth", "beast_" + name))));
+        display.setPos(mob.getX(), mob.getY() - height / 32.0, mob.getZ()); // يبدا تحت الأرض
+        display.addTag("myth_skin");
+        level.addFreshEntity(display);
+        // حركة ناعمة
+        level.getServer().getCommands().performPrefixedCommand(
+                level.getServer().createCommandSourceStack().withSuppressedOutput(),
+                "data merge entity " + display.getStringUUID() + " {teleport_duration:2}");
+        // يخرج من بركة ظل
+        particles(level, ParticleTypes.SQUID_INK, mob.position().add(0, 0.2, 0), 40, 0.7);
+        particles(level, ParticleTypes.LARGE_SMOKE, mob.position().add(0, 0.5, 0), 20, 0.5);
+        mob.setInvisible(true);
+        mob.setItemSlot(EquipmentSlot.MAINHAND, ItemStack.EMPTY);
+        skins.put(mob, new Skin(display, height, System.currentTimeMillis()));
+    }
+
+    // موديل ثابت (أغصان) يبقى مدة ويختفي
+    private void prop(ServerLevel level, String name, Vec3 at, int height, long millis) {
+        Entity display = EntityType.ITEM_DISPLAY.create(level, EntitySpawnReason.TRIGGERED);
+        if (display == null) return;
+        display.getSlot(0).set(new ItemStack(BuiltInRegistries.ITEM.getValue(
+                Identifier.fromNamespaceAndPath("myth", "beast_" + name))));
+        display.setPos(at.x, at.y + height / 32.0, at.z);
+        display.setYRot(level.getRandom().nextFloat() * 360);
+        display.addTag("myth_skin");
+        level.addFreshEntity(display);
+        particles(level, ParticleTypes.HAPPY_VILLAGER, at.add(0, 0.5, 0), 12, 0.5);
+        props.add(new Prop(display, System.currentTimeMillis() + millis));
+    }
+
+    void tickSkins() {
+        long time = System.currentTimeMillis();
+        props.removeIf(prop -> {
+            if (time < prop.until()) return false;
+            prop.display().discard();
+            return true;
+        });
+        skins.entrySet().removeIf(entry -> {
+            Mob mob = entry.getKey();
+            Skin skin = entry.getValue();
+            if (!mob.isAlive() || mob.isRemoved()) {
+                skin.display().discard();
+                return true;
+            }
+            mob.setInvisible(true);
+            mob.clearFire();
+            if (mob.tickCount % 4 == 0) {
+                particles((ServerLevel) mob.level(), ParticleTypes.SMOKE, mob.position().add(0, 0.2, 0), 3, 0.3);
+            }
+            // السحابة السوداء تطلع من الأرض، والوحش يخرج منها
+            double rise = Math.min(1.0, (System.currentTimeMillis() - skin.born()) / 1500.0);
+            if (rise < 1) {
+                ServerLevel level = (ServerLevel) mob.level();
+                double wide = 0.3 + mob.getBbWidth() / 2;
+                level.sendParticles(ParticleTypes.LARGE_SMOKE, mob.getX(), mob.getY() + rise * mob.getBbHeight() / 2,
+                        mob.getZ(), 25, wide, 0.2 + rise * mob.getBbHeight() / 4, wide, 0.01);
+                level.sendParticles(ParticleTypes.SQUID_INK, mob.getX(), mob.getY() + 0.1, mob.getZ(),
+                        12, wide, 0.1, wide, 0.01);
+            }
+            skin.display().setPos(mob.getX(), mob.getY() + skin.height() / 32.0 - (1 - rise) * skin.height() / 16.0,
+                    mob.getZ());
+            skin.display().setYRot(mob.yBodyRot);
+            return false;
+        });
     }
 
     // ---------------- soul sword ----------------
@@ -193,11 +302,20 @@ public class Swords {
         if (mob != null) list.add(mob);
     }
 
-    private void cycle(ServerPlayer p, Data d) {
-        d.beast = (d.beast + 1) % BEASTS.length;
-        boolean tamed = (p.getAttachedOrElse(TAMED, 0) & (1 << d.beast)) != 0;
-        long left = (d.deadUntil[d.beast] - System.currentTimeMillis()) / 1000;
-        say(p, BEASTS[d.beast] + (left > 0 ? " (" + left + "s)" : tamed ? "" : " (wild)"));
+    boolean beastMode(ServerPlayer p) {
+        return data(p).beastMode;
+    }
+
+    boolean lightningMode(ServerPlayer p) {
+        return data(p).lightningMode;
+    }
+
+    void selectBeast(ServerPlayer p, int beast) {
+        Data d = data(p);
+        d.beast = beast;
+        long left = (d.deadUntil[beast] - System.currentTimeMillis()) / 1000;
+        boolean tamed = (p.getAttachedOrElse(TAMED, 0) & (1 << beast)) != 0;
+        say(p, BEASTS[beast] + (left > 0 ? " (" + left + "s)" : tamed ? "" : " (wild)"));
     }
 
     private void dismiss(Data d) {
@@ -217,6 +335,7 @@ public class Swords {
         if (beast == 2 && d.out == 2 && d.beasts.size() == 2) {
             remove(d.beasts);
             add(d.beasts, spawn(p, EntityType.WOLF, 200, 2.2));
+            if (!d.beasts.isEmpty()) skin(d.beasts.get(0), "wolf_merged");
             particles(p.level(), ParticleTypes.EXPLOSION, p.position().add(0, 1, 0), 3, 1);
             return;
         }
@@ -245,10 +364,11 @@ public class Swords {
             }
             EntityType<?>[] wild = {EntityType.RABBIT, EntityType.PHANTOM, EntityType.WOLF, EntityType.IRON_GOLEM, EntityType.IRON_GOLEM};
             double[] health = {30, 60, 60, 80, 150};
-            double[] scale = {2.5, 2.5, 1.5, 1, 1.8};
+            double[] scale = {1.8, 3.5, 1.4, 0.8, 1.1};
             d.wild = beast;
             d.wildMob = spawn(p, wild[beast], health[beast], scale[beast]);
             if (d.wildMob != null) d.wildMob.setTarget(p);
+            skin(d.wildMob, new String[]{"rabbit", "bird", "wolf_ice", "armor", "magma"}[beast]);
             say(p, "Kill it to tame it!");
             return;
         }
@@ -272,7 +392,16 @@ public class Swords {
             add(d.beasts, spawn(p, EntityType.WOLF, 100, 1.3));
         }
         if (beast == 3) add(d.beasts, spawn(p, EntityType.IRON_GOLEM, 100, 0.8));
-        if (beast == 4) add(d.beasts, spawn(p, EntityType.IRON_GOLEM, 400, 2.2));
+        if (beast == 4) add(d.beasts, spawn(p, EntityType.IRON_GOLEM, 400, 1.1));
+        for (int i = 0; i < d.beasts.size(); i++) {
+            skin(d.beasts.get(i), switch (beast) {
+                case 0 -> "rabbit";
+                case 1 -> "bird";
+                case 2 -> i == 0 ? "wolf_fire" : "wolf_ice";
+                case 3 -> "armor";
+                default -> "magma";
+            });
+        }
     }
 
     // الدرع الحي ياكل الضربات في بلاصتك
@@ -285,35 +414,88 @@ public class Swords {
 
     // ---------------- storm katana ----------------
 
-    void katanaUse(ServerPlayer p, boolean sneaking, boolean doubleTap) {
+    void katanaSkill(ServerPlayer p, int skill) {
         Data d = data(p);
         long now = System.currentTimeMillis();
         ServerLevel level = p.level();
-        if (d.domain != null) { // داخل المجال
-            if (mod.pay(p, 5)) strike(p, level, p.pick(40, 1f, false).getLocation(), 14f);
-            return;
-        }
         if (d.lightningMode) {
-            if (sneaking) openDomain(p, d);
+            if (skill == 0) golem(p, d);
+            else if (d.domain == null) openDomain(p, d);
+            else if (mod.pay(p, 5)) strike(p, level, p.pick(40, 1f, false).getLocation(), 14f);
             return;
         }
-        if (sneaking && doubleTap) { // اليد الشافية
+        if (skill == 2) { // اليدين
             if (mod.pay(p, 20)) {
                 d.healUntil = now + 8000L;
+                remove(d.hands);
+                d.handsAt = now;
+                for (String side : new String[]{"hand_right", "hand_left"}) {
+                    Mob hand = spawn(p, EntityType.IRON_GOLEM, 40, 0.45);
+                    if (hand == null) continue;
+                    hand.setNoAi(true);
+                    if (side.equals("hand_right")) hand.addTag("myth_right");
+                    d.hands.add(hand);
+                    skin(hand, side);
+                }
+                d.liftFrom = p.getY();
+                d.lifted = true;
+                placeHands(p, d, now);
                 mod.sound(p, SoundEvents.ROOTED_DIRT_BREAK);
             }
-        } else if (sneaking) { // الأغصان
+        } else if (skill == 1) { // الأغصان
             if (!mod.pay(p, 20)) return;
             for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, p.getBoundingBox().inflate(20),
                     e -> e != p && !isMinionOf(p, e))) {
                 d.roots.add(new Root(e, e.position(), now + 5000L));
+                prop(level, "roots", e.position(), 27, 5000L);
+            }
+            for (int i = 0; i < 10; i++) { // حلقة أغصان دايرة بيك
+                double a = i * Math.PI / 5;
+                prop(level, "roots", p.position().add(Math.cos(a) * 6, 0, Math.sin(a) * 6), 27, 5000L);
             }
             mod.sound(p, SoundEvents.ROOTS_BREAK);
         } else if (now > d.spiritsUntil && mod.pay(p, 20)) {
             d.spiritsUntil = now + 30_000L;
             remove(d.spirits);
-            add(d.spirits, spawn(p, EntityType.BOGGED, 40, 1.1));
-            add(d.spirits, spawn(p, EntityType.BOGGED, 40, 1.1));
+            for (int i = 0; i < 2; i++) {
+                Mob spirit = spawn(p, EntityType.IRON_GOLEM, 40, 0.75);
+                add(d.spirits, spirit);
+                skin(spirit, "spirit");
+            }
+        }
+    }
+
+    private static final Identifier HELD = Identifier.fromNamespaceAndPath("myth", "held_by_hands");
+
+    // اليدين يشدوك ويرفعوك بلوكتين
+    private void lift(ServerPlayer p, Data d, long now) {
+        AttributeInstance gravity = p.getAttribute(Attributes.GRAVITY);
+        if (gravity != null && !gravity.hasModifier(HELD)) {
+            gravity.addTransientModifier(new AttributeModifier(HELD, -1.0, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL));
+        }
+        double goal = d.liftFrom + 2.0 * Math.min(1.0, (now - d.handsAt) / 2000.0);
+        p.setDeltaMovement(0, Math.max(-0.2, Math.min(0.2, (goal - p.getY()) * 0.3)), 0);
+        p.hurtMarked = true;
+        p.fallDistance = 0;
+    }
+
+    private void release(ServerPlayer p, Data d) {
+        if (!d.lifted) return;
+        d.lifted = false;
+        AttributeInstance gravity = p.getAttribute(Attributes.GRAVITY);
+        if (gravity != null) gravity.removeModifier(HELD);
+        p.fallDistance = 0;
+    }
+
+    // يد من كل جهة، شادينك من جنابك
+    private void placeHands(ServerPlayer p, Data d, long now) {
+        double yaw = Math.toRadians(p.getYRot());
+        double close = 1.4 - 0.65 * Math.min(1.0, (now - d.handsAt) / 700.0); // يقربو ويشدوك
+        for (Mob hand : d.hands) {
+            double side = hand.getTags().contains("myth_right") ? close : -close;
+            hand.setPos(p.getX() - Math.cos(yaw) * side, p.getY() - 0.2, p.getZ() - Math.sin(yaw) * side);
+            hand.setYRot(p.getYRot());
+            hand.yBodyRot = p.getYRot();
         }
     }
 
@@ -332,34 +514,43 @@ public class Swords {
 
     private void openDomain(ServerPlayer p, Data d) {
         long now = System.currentTimeMillis();
-        if (!p.level().isRaining()) {
-            say(p, "The domain needs a storm");
-            return;
-        }
         if (now < d.domainReadyAt) {
             say(p, "Cooldown: " + ((d.domainReadyAt - now) / 1000) + "s");
             return;
         }
-        if (!mod.pay(p, 100)) return;
-        d.domain = p.position();
-        d.domainLevel = p.level();
+        ServerLevel level = p.level();
+        if (all.values().stream().anyMatch(o -> o.domain != null && o.domain.level == level
+                && o.domain.center.closerThan(p.blockPosition(), Domain.RADIUS * 2 + 5))) {
+            say(p, "Another domain is too close");
+            return;
+        }
+        boolean raining = level.isRaining();
+        if (!mod.pay(p, raining ? 100 : 200)) return;
+        d.domain = new Domain(level, p.blockPosition());
+        d.domainInRain = raining;
+        d.domainOpenedAt = now;
         d.domainUntil = now + 120_000L;
+        d.trapped.clear();
+        for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, p.getBoundingBox().inflate(Domain.RADIUS),
+                e -> e != p)) {
+            if (e.position().distanceTo(Vec3.atBottomCenterOf(d.domain.center)) < Domain.RADIUS - 2) d.trapped.add(e);
+        }
         mod.sound(p, SoundEvents.LIGHTNING_BOLT_THUNDER);
     }
 
     private void closeDomain(Data d) {
         if (d.domain == null) return;
+        d.domain.restore();
         d.domain = null;
+        d.trapped.clear();
         d.domainReadyAt = System.currentTimeMillis() + 150_000L;
     }
 
-    // ---------------- events ----------------
-
-    void tap(ServerPlayer p, boolean doubleTap) {
-        Data d = data(p);
-        if (p.getMainHandItem().is(mod.soulSword) && d.beastMode) cycle(p, d);
-        else if (p.getMainHandItem().is(mod.stormKatana) && d.lightningMode && doubleTap) golem(p, d);
+    boolean isDomainBlock(net.minecraft.world.level.Level level, net.minecraft.core.BlockPos pos) {
+        return all.values().stream().anyMatch(d -> d.domain != null && d.domain.level == level && d.domain.owns(pos));
     }
+
+    // ---------------- events ----------------
 
     // شاد Shift لمدة 5 ثواني = تبدل الطور
     void hold(ServerPlayer p) {
@@ -405,6 +596,9 @@ public class Swords {
         remove(d.golems);
         d.missiles.clear();
         d.roots.clear();
+        remove(d.hands);
+        d.healUntil = 0;
+        release(p, d);
         closeDomain(d);
         if (d.wildMob != null) d.wildMob.discard();
         d.wildMob = null;
@@ -412,6 +606,8 @@ public class Swords {
 
     void clearAll(Iterable<ServerPlayer> players) {
         players.forEach(this::clear);
+        props.forEach(prop -> prop.display().discard());
+        props.clear();
     }
 
     void resetCooldowns(ServerPlayer p) {
@@ -427,7 +623,7 @@ public class Swords {
         Data d = data(p);
         long now = System.currentTimeMillis();
         ServerLevel level = p.level();
-        if (!p.isAlive() || MythMod.mana(p) == 0 || mod.nullified(p)) {
+        if (!p.isAlive() || (MythMod.mana(p) == 0 && d.domain == null) || mod.nullified(p)) {
             clear(p);
             return;
         }
@@ -472,8 +668,17 @@ public class Swords {
             if (ticks % 4 == 0) particles(level, ParticleTypes.HAPPY_VILLAGER, r.pos().add(0, 0.4, 0), 8, 0.4);
         }
 
+        d.hands.removeIf(hand -> !hand.isAlive());
+        if (now >= d.healUntil || d.hands.isEmpty()) {
+            remove(d.hands);
+            d.healUntil = 0;
+            release(p, d);
+        } else {
+            lift(p, d, now);
+            placeHands(p, d, now);
+        }
         if (now < d.healUntil) {
-            particles(level, ParticleTypes.HAPPY_VILLAGER, p.position().add(1, 0.8, 0), 6, 0.3);
+            particles(level, ParticleTypes.HAPPY_VILLAGER, p.position().add(0, 1, 0), 6, 0.4);
             if (ticks % 20 == 0) p.heal(3f);
         }
 
@@ -509,6 +714,7 @@ public class Swords {
             return;
         }
         float damage = new float[]{2f, 0f, 7f, 5f, 16f}[d.out];
+        if (d.out == 4) target = weakest(p, d, target);
         command(p, d.beasts, target, damage, ticks);
         if (target == null) return;
         if (d.out == 2 && ticks % 20 == 0 && !d.beasts.isEmpty()) { // نار وجليد
@@ -544,6 +750,14 @@ public class Swords {
 
     private void tickMagma(ServerPlayer p, Data d, Mob titan, LivingEntity target, long ticks, long now) {
         ServerLevel level = p.level();
+        titan.clearFire();
+        // ذكاء: ينقز على البعيد ولا اللي يهرب
+        if (d.grabbed == null && ticks % 40 == 0 && titan.onGround() && titan.distanceToSqr(target) > 49) {
+            Vec3 jump = target.position().subtract(titan.position()).multiply(1, 0, 1);
+            jump = jump.normalize().scale(Math.min(1.6, jump.length() / 8));
+            titan.setDeltaMovement(jump.x, 0.7, jump.z);
+            titan.hurtMarked = true;
+        }
         particles(level, ParticleTypes.FLAME, titan.position().add(0, 2, 0), 4, 0.8);
         if (d.grabbed != null) {
             if (now - d.grabbedAt > 900) { // يغرسو في الأرض
@@ -559,42 +773,67 @@ public class Swords {
             d.grabbedAt = now;
             target.setDeltaMovement(0, 1.2, 0);
             target.hurtMarked = true;
-        } else if (ticks % 60 == 0) {
+        } else if (ticks % 40 == 0) {
             Vec3 from = titan.position().add(0, titan.getBbHeight(), 0);
             Entity ball = EntityType.SMALL_FIREBALL.create(level, EntitySpawnReason.TRIGGERED);
             if (ball != null) {
                 ball.setPos(from.x, from.y, from.z);
-                ball.setDeltaMovement(target.position().subtract(from).normalize());
+                // يصوب وين رايح العدو ماشي وين راه
+                Vec3 aim = target.position().add(0, 1, 0).add(target.getDeltaMovement().multiply(10, 0, 10));
+                ball.setDeltaMovement(aim.subtract(from).normalize());
                 if (ball instanceof Projectile projectile) projectile.setOwner(titan);
                 level.addFreshEntity(ball);
             }
         }
     }
 
+    // المجال كلو سحابة سوداء
+    private void cloud(ServerPlayer p, ServerLevel level, Vec3 center) {
+        // فوق الأرض، دايرة على كل لاعب داخل المجال باش تبان من قريب
+        for (ServerPlayer viewer : level.players()) {
+            if (viewer.position().distanceTo(center) > Domain.RADIUS) continue;
+            level.sendParticles(ParticleTypes.LARGE_SMOKE, viewer.getX(), center.y + 0.3, viewer.getZ(),
+                    120, 12, 0.3, 12, 0.005);
+            level.sendParticles(ParticleTypes.SQUID_INK, viewer.getX(), center.y + 9, viewer.getZ(),
+                    40, 14, 4, 14, 0.005);
+        }
+        for (int i = 0; i < 40; i++) { // غيوم على الحيط
+            double a = p.getRandom().nextDouble() * Math.PI * 2;
+            double r = Domain.RADIUS - 3;
+            level.sendParticles(ParticleTypes.LARGE_SMOKE, center.x + Math.cos(a) * r,
+                    center.y + p.getRandom().nextDouble() * 20, center.z + Math.sin(a) * r, 4, 1, 1, 1, 0.01);
+        }
+    }
+
     private void tickDomain(ServerPlayer p, Data d, long ticks, long now) {
         if (d.domain == null) return;
-        ServerLevel level = d.domainLevel;
-        if (p.level() != level || now > d.domainUntil || !level.isRaining() || p.position().distanceTo(d.domain) > 25) {
+        ServerLevel level = d.domain.level;
+        Vec3 center = Vec3.atBottomCenterOf(d.domain.center);
+        // 20 ثانية على الأقل حتى إذا خلاصت المانا
+        if (p.level() != level || now > d.domainUntil || (d.domainInRain && !level.isRaining())
+                || (MythMod.mana(p) == 0 && now - d.domainOpenedAt > 20_000L)
+                || p.position().distanceTo(center) > Domain.RADIUS + 5) {
             closeDomain(d);
             return;
         }
+        d.domain.build();
+        if (ticks % 4 == 0) cloud(p, level, center);
         if (ticks % 20 == 0) p.setAttached(MythMod.MANA, Math.max(0, MythMod.mana(p) - 2)); // -1 بعد الشحن
-        if (ticks % 5 == 0) {
-            circle(level, ParticleTypes.ELECTRIC_SPARK, d.domain, 15, 90);
-            circle(level, ParticleTypes.ELECTRIC_SPARK, d.domain.add(0, 3, 0), 15, 60);
-            for (int i = 0; i < 4; i++) { // 4 سيوف عملاقة
-                double a = i * Math.PI / 2;
-                Vec3 base = d.domain.add(Math.cos(a) * 15, 0, Math.sin(a) * 15);
-                for (int y = 0; y < 16; y++) particles(level, ParticleTypes.END_ROD, base.add(0, y * 0.6, 0), 2, 0.1);
+        if (ticks % 30 == 0) { // برق على السيوف العملاقة
+            for (int[] side : new int[][]{{10, 0}, {-10, 0}, {0, 10}, {0, -10}}) {
+                LightningBolt bolt = EntityType.LIGHTNING_BOLT.create(level, EntitySpawnReason.TRIGGERED);
+                if (bolt == null) continue;
+                bolt.setPos(center.x + side[0], center.y + 20, center.z + side[1]);
+                bolt.setVisualOnly(true);
+                level.addFreshEntity(bolt);
             }
         }
-        for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, p.getBoundingBox().inflate(50),
-                e -> e != p && !isMinionOf(p, e))) {
-            double distance = e.position().distanceTo(d.domain);
-            if (distance > 15 && distance < 22) { // اللي يخرج يتكهرب ويرجع
-                Vec3 back = d.domain.add(e.position().subtract(d.domain).normalize().scale(13));
-                e.teleportTo(back.x, back.y, back.z);
-                strike(p, level, back, 8f);
+        d.trapped.removeIf(e -> !e.isAlive() || e.level() != level);
+        for (LivingEntity e : d.trapped) { // اللي يخرج يتكهرب ويرجع
+            if (e.position().distanceTo(center) > Domain.RADIUS - 1) {
+                Vec3 back = center.add(e.position().subtract(center).normalize().scale(Domain.RADIUS - 8));
+                e.teleportTo(back.x, center.y + 1, back.z);
+                strike(p, level, new Vec3(back.x, center.y + 1, back.z), 8f);
             }
         }
     }

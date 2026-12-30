@@ -10,6 +10,7 @@ import net.fabricmc.fabric.api.attachment.v1.AttachmentType;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.itemgroup.v1.FabricItemGroup;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
@@ -89,7 +90,8 @@ public class MythMod implements ModInitializer {
         int shields = 3;
         long shieldsBackAt, lastBreak;
         final long[] readyAt = new long[8];
-        long nullUntil, holeUntil, sneakStart, lastTap, lastUse;
+        long nullUntil, holeUntil, sneakStart;
+        final Map<String, Integer> selected = new HashMap<>();
         boolean sneaking, used, held;
         Vec3 hole;
         ServerLevel holeLevel;
@@ -153,7 +155,7 @@ public class MythMod implements ModInitializer {
     }
 
     private Item sword(String name) {
-        return register(name, p -> new MythSword(p.sword(ToolMaterial.NETHERITE, 3.0f, -2.4f).fireResistant()
+        return register(name, p -> new Item(p.sword(ToolMaterial.NETHERITE, 3.0f, -2.4f).fireResistant()
                 .component(DataComponents.UNBREAKABLE, Unit.INSTANCE)));
     }
 
@@ -180,6 +182,9 @@ public class MythMod implements ModInitializer {
         leggings = armor("leggings", ArmorType.LEGGINGS);
         boots = armor("boots", ArmorType.BOOTS);
         manaEye = register("mana_eye", ManaEye::new);
+        for (String beast : new String[]{"rabbit", "bird", "wolf_fire", "wolf_ice", "wolf_merged", "armor", "magma", "spirit", "hand_right", "hand_left", "roots"}) {
+            register("beast_" + beast, Item::new); // أشكال الوحوش (مخفية)
+        }
         guideBook = register("guide_book", p -> new GuideBook(p.stacksTo(1)));
         voidSword = sword("void_sword");
         soulSword = sword("soul_sword");
@@ -231,6 +236,7 @@ public class MythMod implements ModInitializer {
         ServerTickEvents.END_SERVER_TICK.register(server -> {
             ticks++;
             for (ServerPlayer player : server.getPlayerList().getPlayers()) tick(player);
+            swords.tickSkins();
         });
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
             state(handler.getPlayer()).hide();
@@ -239,9 +245,15 @@ public class MythMod implements ModInitializer {
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
             states.values().forEach(State::hide);
             swords.clearAll(server.getPlayerList().getPlayers());
+            swords.tickSkins();
         });
 
+        PlayerBlockBreakEvents.BEFORE.register((level, player, pos, state, blockEntity) ->
+                !swords.isDomainBlock(level, pos));
+
         ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> {
+            // الوحوش ما تتحرقش
+            if (entity.getTags().contains("myth_minion") && source.is(DamageTypeTags.IS_FIRE)) return false;
             if (source.getEntity() instanceof ServerPlayer attacker && entity != attacker) swords.onDamage(entity, attacker);
             if (!(entity instanceof ServerPlayer player)) return true;
             // وحوشك ما تأذيكش
@@ -350,7 +362,10 @@ public class MythMod implements ModInitializer {
                     || p.getMainHandItem().is(voidSword) || p.getMainHandItem().is(soulSword)
                     || p.getMainHandItem().is(stormKatana)
                     || p.getItemBySlot(EquipmentSlot.LEGS).is(leggings) || p.getItemBySlot(EquipmentSlot.FEET).is(boots)) {
-                p.displayClientMessage(Component.literal("Mana " + value + " / " + maxMana(p)), true);
+                String[] names = skills(p);
+                String skill = names == null ? ""
+                        : "  |  " + names[state(p).selected.getOrDefault(skillKey(p), 0) % names.length];
+                p.displayClientMessage(Component.literal("Mana " + value + " / " + maxMana(p) + skill), true);
             }
         }
 
@@ -394,6 +409,10 @@ public class MythMod implements ModInitializer {
         State s = state(p);
         ServerLevel level = p.level();
 
+        if (ability >= 10) {
+            swordInput(p, s, ability);
+            return;
+        }
         if (nullified(p)) {
             p.displayClientMessage(Component.literal("Abilities nullified!"), true);
             return;
@@ -480,31 +499,68 @@ public class MythMod implements ModInitializer {
         }
     }
 
-    // كليك يمين بالسيف
-    private void swordUse(ServerPlayer p) {
-        State s = state(p);
-        long now = System.currentTimeMillis();
-        boolean sneaking = p.isShiftKeyDown();
-        boolean doubleTap = now - s.lastTap < 700;
+    // ---------------- F5 / Alt ----------------
+
+    private String[] skills(ServerPlayer p) {
+        ItemStack held = p.getMainHandItem();
+        if (held.is(voidSword)) return new String[]{"Nullify", "Void Swap", "Black Hole"};
+        if (held.is(soulSword)) {
+            return swords.beastMode(p)
+                    ? new String[]{"Rabbit Army", "Storm Bird", "Fire & Ice Wolves", "Living Armor", "Magma Titan"}
+                    : new String[]{"Homing Soul", "Soul Warriors"};
+        }
+        if (held.is(stormKatana)) {
+            return swords.lightningMode(p)
+                    ? new String[]{"Storm Golem", "Domain"}
+                    : new String[]{"Nature Spirits", "Roots", "Healing Hands"};
+        }
+        return null;
+    }
+
+    private String skillKey(ServerPlayer p) {
+        ItemStack held = p.getMainHandItem();
+        if (held.is(voidSword)) return "void";
+        if (held.is(soulSword)) return swords.beastMode(p) ? "beast" : "soul";
+        return swords.lightningMode(p) ? "lightning" : "nature";
+    }
+
+    private void swordInput(ServerPlayer p, State s, int input) {
+        if (input == 12) { // طلقت Alt
+            endHole(p, s);
+            return;
+        }
+        String[] names = skills(p);
+        if (names == null) return;
+        String key = skillKey(p);
+        int selected = s.selected.getOrDefault(key, 0) % names.length;
+        if (input == 10) { // F5
+            selected = (selected + 1) % names.length;
+            s.selected.put(key, selected);
+            if (key.equals("beast")) swords.selectBeast(p, selected);
+            else p.displayClientMessage(Component.literal("Skill: " + names[selected]), true);
+            return;
+        }
         s.used = true;
-        if (now - s.lastUse < 500) return;
-        s.lastUse = now;
         if (mana(p) == 0 || nullified(p)) {
             p.displayClientMessage(Component.literal("Abilities blocked"), true);
             return;
         }
-        ItemStack held = p.getMainHandItem();
-        if (held.is(voidSword)) {
-            if (sneaking) voidHole(p, s);
-            else voidNullify(p, s);
-        } else if (held.is(soulSword)) {
-            swords.soulUse(p, sneaking);
-        } else if (held.is(stormKatana)) {
-            swords.katanaUse(p, sneaking, doubleTap);
+        switch (key) {
+            case "void" -> {
+                if (selected == 0) voidNullify(p, s);
+                else if (selected == 1) voidSwap(p);
+                else voidHole(p, s);
+            }
+            case "soul" -> swords.soulUse(p, selected == 1);
+            case "beast" -> {
+                swords.selectBeast(p, selected);
+                swords.soulUse(p, false);
+            }
+            default -> swords.katanaSkill(p, selected);
         }
     }
 
-    // Shift: ضغطة خفيفة، مرتين، ولا 5 ثواني
+    // Shift لمدة 5 ثواني = تبدل الطور
     private void gestures(ServerPlayer p) {
         State s = state(p);
         long now = System.currentTimeMillis();
@@ -516,28 +572,8 @@ public class MythMod implements ModInitializer {
         } else if (down && !s.used && !s.held && now - s.sneakStart >= 5000) {
             s.held = true;
             if (mana(p) > 0 && !nullified(p)) swords.hold(p);
-        } else if (!down && s.sneaking) {
-            endHole(p, s);
-            if (!s.used && now - s.sneakStart < 300 && mana(p) > 0 && !nullified(p)) {
-                boolean doubleTap = now - s.lastTap < 600;
-                s.lastTap = now;
-                if (p.getMainHandItem().is(voidSword)) voidSwap(p);
-                else swords.tap(p, doubleTap);
-            }
         }
         s.sneaking = down;
-    }
-
-    private final class MythSword extends Item {
-        MythSword(Item.Properties properties) {
-            super(properties);
-        }
-
-        @Override
-        public InteractionResult use(Level level, Player user, InteractionHand hand) {
-            if (hand == InteractionHand.MAIN_HAND && user instanceof ServerPlayer player) swordUse(player);
-            return InteractionResult.SUCCESS;
-        }
     }
 
     // Sharpness V

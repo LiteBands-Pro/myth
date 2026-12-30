@@ -40,14 +40,13 @@ public class GuideMenu extends ChestMenu {
                 info("Meteor Strike", "Press K", "Push enemies and call meteors", "Cooldown: 60s"),
                 info("Blast Proof", "Automatic", "Your own meteors won't hurt you"));
         row(c, 4, voidSword,
-                info("Void: Nullify", "Right click", "Blocks enemy abilities within 5 blocks", "30s, 10 mana + 1/s"),
-                info("Void Swap", "Tap Shift", "Swap places with what you look at", "10 mana"));
-        c.setItem(4 * 9 + 3, info("Black Hole", "Shift + Right click", "Keep Shift held, aim with the mouse", "Release to explode, 60 mana"));
+                info("Controls", "F5: change skill", "Left Alt: use skill", "Hold Black Hole, release to explode"),
+                info("Void Skills", "Nullify: 10 mana + 1/s", "Void Swap: 10 mana", "Black Hole: 60 mana"));
         row(c, 5, soulSword,
-                info("Soul Mode", "Right click: homing soul", "Shift + Right click: warriors (5 souls)", "Kill to collect souls"),
-                info("Beast Mode", "Hold Shift 5s to switch", "Tap Shift: change beast", "Right click: summon / ride / merge"));
-        c.setItem(5 * 9 + 3, info("Nature Mode", "Right click: two spirits", "Shift + Right click: roots", "Tap Shift, then Shift + Right click: heal"));
-        c.setItem(5 * 9 + 4, info("Lightning Mode", "Hold Shift 5s to switch", "Double tap Shift: golem", "Shift + Right click in rain: DOMAIN"));
+                info("Soul Mode", "F5: change skill, Alt: use", "Homing Soul / Soul Warriors", "Hold Shift 5s: Beast Mode"),
+                info("Beast Mode", "F5: change beast", "Alt: summon / ride / merge", "Hold Shift 5s: back"));
+        c.setItem(5 * 9 + 3, info("Nature Mode", "Spirits / Roots / Healing Hands", "F5: change, Alt: use", "Hold Shift 5s: Lightning Mode"));
+        c.setItem(5 * 9 + 4, info("Lightning Mode", "Storm Golem / Domain", "F5: change, Alt: use", "Domain: 100 mana in rain, 200 without"));
         ItemStack close = new ItemStack(Items.BARRIER);
         close.set(DataComponents.CUSTOM_NAME, Component.literal("Close").withStyle(ChatFormatting.RED));
         c.setItem(CLOSE_SLOT, close);
