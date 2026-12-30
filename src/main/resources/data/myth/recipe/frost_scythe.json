@@ -1,0 +1,13 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "equipment",
+  "ingredients": [
+    "minecraft:netherite_hoe",
+    "minecraft:blue_ice",
+    "myth:myth_core"
+  ],
+  "result": {
+    "id": "myth:frost_scythe",
+    "count": 1
+  }
+}

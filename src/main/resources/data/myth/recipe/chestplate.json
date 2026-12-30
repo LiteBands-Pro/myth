@@ -1,0 +1,14 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "equipment",
+  "ingredients": [
+    "minecraft:netherite_chestplate",
+    "minecraft:totem_of_undying",
+    "minecraft:blaze_rod",
+    "myth:mana_eye"
+  ],
+  "result": {
+    "id": "myth:chestplate",
+    "count": 1
+  }
+}

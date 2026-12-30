@@ -1,0 +1,13 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "equipment",
+  "ingredients": [
+    "minecraft:diamond_chestplate",
+    "minecraft:blue_ice",
+    "myth:mana_eye"
+  ],
+  "result": {
+    "id": "myth:frost_chestplate",
+    "count": 1
+  }
+}

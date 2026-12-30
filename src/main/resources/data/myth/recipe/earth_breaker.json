@@ -1,0 +1,13 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "equipment",
+  "ingredients": [
+    "minecraft:netherite_pickaxe",
+    "minecraft:obsidian",
+    "myth:myth_core"
+  ],
+  "result": {
+    "id": "myth:earth_breaker",
+    "count": 1
+  }
+}

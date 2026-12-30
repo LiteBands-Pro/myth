@@ -1,0 +1,14 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "equipment",
+  "ingredients": [
+    "minecraft:netherite_sword",
+    "minecraft:soul_lantern",
+    "minecraft:ghast_tear",
+    "myth:mana_eye"
+  ],
+  "result": {
+    "id": "myth:soul_sword",
+    "count": 1
+  }
+}
