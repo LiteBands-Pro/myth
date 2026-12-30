@@ -44,6 +44,8 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.ToolMaterial;
+import net.minecraft.world.item.enchantment.Enchantments;
+import net.minecraft.util.Unit;
 import net.minecraft.world.item.equipment.ArmorMaterial;
 import net.minecraft.world.item.equipment.ArmorType;
 import net.minecraft.world.item.equipment.EquipmentAssets;
@@ -65,7 +67,7 @@ import java.util.function.Function;
 
 public class MythMod implements ModInitializer {
 
-    private static final AttachmentType<Integer> MANA = AttachmentRegistry.create(
+    static final AttachmentType<Integer> MANA = AttachmentRegistry.create(
             id("mana"), b -> b.persistent(Codec.INT).copyOnDeath());
     private static final AttachmentType<Integer> MAX_MANA = AttachmentRegistry.create(
             id("max_mana"), b -> b.persistent(Codec.INT).copyOnDeath());
@@ -87,7 +89,8 @@ public class MythMod implements ModInitializer {
         int shields = 3;
         long shieldsBackAt, lastBreak;
         final long[] readyAt = new long[8];
-        long nullUntil, holeUntil;
+        long nullUntil, holeUntil, sneakStart, lastTap, lastUse;
+        boolean sneaking, used, held;
         Vec3 hole;
         ServerLevel holeLevel;
         final List<Entity> displays = new ArrayList<>();
@@ -99,7 +102,9 @@ public class MythMod implements ModInitializer {
     }
 
     private final Map<UUID, State> states = new HashMap<>();
-    private Item helmet, chestplate, leggings, boots, manaEye, guideBook, voidSword, soulSword, stormKatana;
+    private final Swords swords = new Swords(this);
+    private Item helmet, chestplate, leggings, boots, manaEye, guideBook;
+    Item voidSword, soulSword, stormKatana;
     private long ticks;
 
     private static Identifier id(String path) {
@@ -112,7 +117,8 @@ public class MythMod implements ModInitializer {
     }
 
     private static Item armor(String name, ArmorType type) {
-        return register(name, p -> new Item(p.humanoidArmor(PHOENIX, type).fireResistant()));
+        return register(name, p -> new Item(p.humanoidArmor(PHOENIX, type).fireResistant()
+                .component(DataComponents.UNBREAKABLE, Unit.INSTANCE)));
     }
 
     private final class ManaEye extends Item {
@@ -140,17 +146,18 @@ public class MythMod implements ModInitializer {
         @Override
         public InteractionResult use(Level level, Player user, InteractionHand hand) {
             if (user instanceof ServerPlayer player) {
-                GuideMenu.open(player, helmet, chestplate, leggings, boots, voidSword);
+                GuideMenu.open(player, helmet, chestplate, leggings, boots, voidSword, soulSword, stormKatana);
             }
             return InteractionResult.SUCCESS;
         }
     }
 
-    private static Item sword(String name) {
-        return register(name, p -> new Item(p.sword(ToolMaterial.NETHERITE, 3.0f, -2.4f).fireResistant()));
+    private Item sword(String name) {
+        return register(name, p -> new MythSword(p.sword(ToolMaterial.NETHERITE, 3.0f, -2.4f).fireResistant()
+                .component(DataComponents.UNBREAKABLE, Unit.INSTANCE)));
     }
 
-    private static int mana(ServerPlayer p) {
+    static int mana(ServerPlayer p) {
         return p.getAttachedOrElse(MANA, 100);
     }
 
@@ -188,8 +195,6 @@ public class MythMod implements ModInitializer {
 
         CommandRegistrationCallback.EVENT.register((dispatcher, access, environment) -> dispatcher.register(
                 Commands.literal("myth")
-                        // الأوامر تخدم غير في الكرياتيف
-                        .requires(source -> source.getPlayer() != null && source.getPlayer().isCreative())
                         .then(Commands.literal("fill").executes(c -> run(c.getSource(), "Mana filled",
                                 p -> p.setAttached(MANA, maxMana(p)))))
                         .then(Commands.literal("empty").executes(c -> run(c.getSource(), "Mana emptied",
@@ -213,6 +218,7 @@ public class MythMod implements ModInitializer {
                             Arrays.fill(state.readyAt, 0L);
                             state.shieldsBackAt = 0L;
                             p.setAttached(REVIVE_AT, 0L);
+                            swords.resetCooldowns(p);
                         })))
                         .then(Commands.literal("kit").executes(c -> run(c.getSource(), "Kit given", p -> {
                             for (Item item : kit()) p.getInventory().add(new ItemStack(item));
@@ -226,11 +232,20 @@ public class MythMod implements ModInitializer {
             ticks++;
             for (ServerPlayer player : server.getPlayerList().getPlayers()) tick(player);
         });
-        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> state(handler.getPlayer()).hide());
-        ServerLifecycleEvents.SERVER_STOPPING.register(server -> states.values().forEach(State::hide));
+        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
+            state(handler.getPlayer()).hide();
+            swords.clear(handler.getPlayer());
+        });
+        ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
+            states.values().forEach(State::hide);
+            swords.clearAll(server.getPlayerList().getPlayers());
+        });
 
         ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> {
+            if (source.getEntity() instanceof ServerPlayer attacker && entity != attacker) swords.onDamage(entity, attacker);
             if (!(entity instanceof ServerPlayer player)) return true;
+            // وحوشك ما تأذيكش
+            if (source.getEntity() != null && swords.isMinionOf(player, source.getEntity())) return false;
             State s = state(player);
             if (s.noFall && source.is(DamageTypeTags.IS_FALL)) {
                 s.noFall = false;
@@ -241,6 +256,7 @@ public class MythMod implements ModInitializer {
                     && (wears(player, EquipmentSlot.HEAD, helmet) || wears(player, EquipmentSlot.FEET, boots) || player.getMainHandItem().is(voidSword))) {
                 return false;
             }
+            if (source.getEntity() != null && swords.absorb(player, source, amount)) return false;
             if (!wears(player, EquipmentSlot.CHEST, chestplate) || nullified(player)) return true;
             if (source.is(DamageTypeTags.IS_FIRE)) return false;
             if (!s.shieldsOn || s.shields == 0 || source.getEntity() == null) return true;
@@ -271,6 +287,7 @@ public class MythMod implements ModInitializer {
         });
 
         ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
+            if (source.getEntity() instanceof ServerPlayer killer) swords.onDeath(entity, killer);
             if (entity instanceof Enemy && source.getEntity() instanceof ServerPlayer
                     && entity.level() instanceof ServerLevel level && entity.getRandom().nextFloat() < 0.2f) {
                 entity.spawnAtLocation(level, new ItemStack(manaEye));
@@ -282,15 +299,19 @@ public class MythMod implements ModInitializer {
         return List.of(helmet, chestplate, leggings, boots, voidSword, soulSword, stormKatana, manaEye, guideBook);
     }
 
-    private static int run(CommandSourceStack source, String message, Consumer<ServerPlayer> action) {
+    private int run(CommandSourceStack source, String message, Consumer<ServerPlayer> action) {
         ServerPlayer player = source.getPlayer();
         if (player == null) return 0;
+        if (!player.isCreative()) {
+            player.displayClientMessage(Component.literal("Creative mode only"), false);
+            return 0;
+        }
         action.accept(player);
         player.displayClientMessage(Component.literal(message), false);
         return 1;
     }
 
-    private static void sound(ServerPlayer p, net.minecraft.sounds.SoundEvent event) {
+    static void sound(ServerPlayer p, net.minecraft.sounds.SoundEvent event) {
         p.level().playSound(null, p.getX(), p.getY(), p.getZ(), event, SoundSource.PLAYERS, 1f, 1f);
     }
 
@@ -311,14 +332,23 @@ public class MythMod implements ModInitializer {
             else if (stack.is(leggings)) trim(p, stack, TrimMaterials.EMERALD);
             else if (stack.is(boots)) trim(p, stack, TrimMaterials.AMETHYST);
         }
+        gestures(p);
+        ItemStack inHand = p.getMainHandItem();
+        if (inHand.is(voidSword) || inHand.is(soulSword) || inHand.is(stormKatana)) sharpen(p, inHand);
         tickHole(p, state(p));
+        swords.tick(p, ticks);
+        for (EquipmentSlot slot : EquipmentSlot.values()) {
+            ItemStack stack = p.getItemBySlot(slot);
+            if (stack.is(helmet) || stack.is(chestplate) || stack.is(leggings) || stack.is(boots)) protect(p, stack);
+        }
         if (ticks % 20 == 0) {
             boolean nulling = state(p).nullUntil > System.currentTimeMillis();
             int value = Math.max(0, Math.min(maxMana(p), mana(p) + (nulling ? -1 : 1)));
             if (value == 0) state(p).nullUntil = 0;
             p.setAttached(MANA, value);
             if (p.getItemBySlot(EquipmentSlot.HEAD).is(helmet) || p.getItemBySlot(EquipmentSlot.CHEST).is(chestplate)
-                    || p.getMainHandItem().is(voidSword)
+                    || p.getMainHandItem().is(voidSword) || p.getMainHandItem().is(soulSword)
+                    || p.getMainHandItem().is(stormKatana)
                     || p.getItemBySlot(EquipmentSlot.LEGS).is(leggings) || p.getItemBySlot(EquipmentSlot.FEET).is(boots)) {
                 p.displayClientMessage(Component.literal("Mana " + value + " / " + maxMana(p)), true);
             }
@@ -364,16 +394,8 @@ public class MythMod implements ModInitializer {
         State s = state(p);
         ServerLevel level = p.level();
 
-        if (ability == 8) {
-            endHole(p, s);
-            return;
-        }
         if (nullified(p)) {
             p.displayClientMessage(Component.literal("Abilities nullified!"), true);
-            return;
-        }
-        if (ability >= 5) {
-            if (p.getMainHandItem().is(voidSword)) useVoid(p, s, ability);
             return;
         }
 
@@ -414,7 +436,7 @@ public class MythMod implements ModInitializer {
 
     // ---------------- Void Sword ----------------
 
-    private boolean nullified(ServerPlayer target) {
+    boolean nullified(ServerPlayer target) {
         long now = System.currentTimeMillis();
         for (ServerPlayer other : target.level().players()) {
             if (other != target && state(other).nullUntil > now && other.distanceToSqr(target) <= 25) return true;
@@ -422,7 +444,7 @@ public class MythMod implements ModInitializer {
         return false;
     }
 
-    private boolean pay(ServerPlayer p, int cost) {
+    boolean pay(ServerPlayer p, int cost) {
         if (mana(p) < cost) {
             p.displayClientMessage(Component.literal("Not enough mana (" + cost + ")"), true);
             return false;
@@ -431,20 +453,26 @@ public class MythMod implements ModInitializer {
         return true;
     }
 
-    private void useVoid(ServerPlayer p, State s, int ability) {
-        if (ability == 5 && mana(p) >= 10 && ready(p, s, 5, 60)) {
+    private void voidNullify(ServerPlayer p, State s) {
+        if (mana(p) >= 10 && ready(p, s, 5, 60)) {
             pay(p, 10);
             s.nullUntil = System.currentTimeMillis() + 30_000L;
             sound(p, SoundEvents.BEACON_DEACTIVATE);
-        } else if (ability == 6) {
-            Entity target = lookingAt(p, 30);
-            if (target == null || !pay(p, 10)) return;
-            Vec3 mine = p.position();
-            Vec3 theirs = target.position();
-            p.teleportTo(theirs.x, theirs.y, theirs.z);
-            target.teleportTo(mine.x, mine.y, mine.z);
-            sound(p, SoundEvents.ENDERMAN_TELEPORT);
-        } else if (ability == 7 && s.hole == null && mana(p) >= 60 && ready(p, s, 7, 60)) {
+        }
+    }
+
+    private void voidSwap(ServerPlayer p) {
+        Entity target = lookingAt(p, 30);
+        if (target == null || !pay(p, 10)) return;
+        Vec3 mine = p.position();
+        Vec3 theirs = target.position();
+        p.teleportTo(theirs.x, theirs.y, theirs.z);
+        target.teleportTo(mine.x, mine.y, mine.z);
+        sound(p, SoundEvents.ENDERMAN_TELEPORT);
+    }
+
+    private void voidHole(ServerPlayer p, State s) {
+        if (s.hole == null && mana(p) >= 60 && ready(p, s, 7, 60)) {
             pay(p, 60);
             s.holeUntil = System.currentTimeMillis() + 10_000L;
             s.holeLevel = p.level();
@@ -452,7 +480,81 @@ public class MythMod implements ModInitializer {
         }
     }
 
-    private Entity lookingAt(ServerPlayer p, double range) {
+    // كليك يمين بالسيف
+    private void swordUse(ServerPlayer p) {
+        State s = state(p);
+        long now = System.currentTimeMillis();
+        boolean sneaking = p.isShiftKeyDown();
+        boolean doubleTap = now - s.lastTap < 700;
+        s.used = true;
+        if (now - s.lastUse < 500) return;
+        s.lastUse = now;
+        if (mana(p) == 0 || nullified(p)) {
+            p.displayClientMessage(Component.literal("Abilities blocked"), true);
+            return;
+        }
+        ItemStack held = p.getMainHandItem();
+        if (held.is(voidSword)) {
+            if (sneaking) voidHole(p, s);
+            else voidNullify(p, s);
+        } else if (held.is(soulSword)) {
+            swords.soulUse(p, sneaking);
+        } else if (held.is(stormKatana)) {
+            swords.katanaUse(p, sneaking, doubleTap);
+        }
+    }
+
+    // Shift: ضغطة خفيفة، مرتين، ولا 5 ثواني
+    private void gestures(ServerPlayer p) {
+        State s = state(p);
+        long now = System.currentTimeMillis();
+        boolean down = p.isShiftKeyDown() && !p.isPassenger();
+        if (down && !s.sneaking) {
+            s.sneakStart = now;
+            s.used = false;
+            s.held = false;
+        } else if (down && !s.used && !s.held && now - s.sneakStart >= 5000) {
+            s.held = true;
+            if (mana(p) > 0 && !nullified(p)) swords.hold(p);
+        } else if (!down && s.sneaking) {
+            endHole(p, s);
+            if (!s.used && now - s.sneakStart < 300 && mana(p) > 0 && !nullified(p)) {
+                boolean doubleTap = now - s.lastTap < 600;
+                s.lastTap = now;
+                if (p.getMainHandItem().is(voidSword)) voidSwap(p);
+                else swords.tap(p, doubleTap);
+            }
+        }
+        s.sneaking = down;
+    }
+
+    private final class MythSword extends Item {
+        MythSword(Item.Properties properties) {
+            super(properties);
+        }
+
+        @Override
+        public InteractionResult use(Level level, Player user, InteractionHand hand) {
+            if (hand == InteractionHand.MAIN_HAND && user instanceof ServerPlayer player) swordUse(player);
+            return InteractionResult.SUCCESS;
+        }
+    }
+
+    // Sharpness V
+    private void sharpen(ServerPlayer p, ItemStack stack) {
+        var sharpness = p.level().registryAccess().lookupOrThrow(Registries.ENCHANTMENT)
+                .getOrThrow(Enchantments.SHARPNESS);
+        if (stack.getEnchantments().getLevel(sharpness) < 5) stack.enchant(sharpness, 5);
+    }
+
+    // Protection V
+    private void protect(ServerPlayer p, ItemStack stack) {
+        var protection = p.level().registryAccess().lookupOrThrow(Registries.ENCHANTMENT)
+                .getOrThrow(Enchantments.PROTECTION);
+        if (stack.getEnchantments().getLevel(protection) < 5) stack.enchant(protection, 5);
+    }
+
+    Entity lookingAt(ServerPlayer p, double range) {
         Vec3 from = p.getEyePosition();
         Vec3 to = from.add(p.getLookAngle().scale(range));
         Entity best = null;

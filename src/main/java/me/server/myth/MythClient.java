@@ -13,20 +13,14 @@ public class MythClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         KeyMapping.Category category = KeyMapping.Category.register(Identifier.fromNamespaceAndPath("myth", "abilities"));
-        String[] names = {"tnt", "wind", "shields", "leap", "slam", "nullify", "swap", "blackhole"};
-        int[] codes = {GLFW.GLFW_KEY_R, GLFW.GLFW_KEY_G, GLFW.GLFW_KEY_H, GLFW.GLFW_KEY_J, GLFW.GLFW_KEY_K,
-                GLFW.GLFW_KEY_Z, GLFW.GLFW_KEY_V, GLFW.GLFW_KEY_B};
-        boolean[] holding = {false};
+        String[] names = {"tnt", "wind", "shields", "leap", "slam"};
+        int[] codes = {GLFW.GLFW_KEY_R, GLFW.GLFW_KEY_G, GLFW.GLFW_KEY_H, GLFW.GLFW_KEY_J, GLFW.GLFW_KEY_K};
         KeyMapping[] keys = new KeyMapping[names.length];
         for (int i = 0; i < names.length; i++) {
             keys[i] = KeyBindingHelper.registerKeyBinding(
                     new KeyMapping("key.myth." + names[i], InputConstants.Type.KEYSYM, codes[i], category));
         }
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
-            // الثقب الأسود: كي تطلق B ينفجر
-            boolean down = keys[7].isDown();
-            if (holding[0] && !down && client.player != null) ClientPlayNetworking.send(new AbilityPayload(8));
-            holding[0] = down;
             for (int i = 0; i < keys.length; i++) {
                 while (keys[i].consumeClick()) {
                     if (client.player != null) ClientPlayNetworking.send(new AbilityPayload(i));

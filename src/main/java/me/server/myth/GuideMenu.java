@@ -19,14 +19,14 @@ import net.minecraft.world.item.component.ItemLore;
 import java.util.Arrays;
 
 public class GuideMenu extends ChestMenu {
-    private static final int CLOSE_SLOT = 44;
+    private static final int CLOSE_SLOT = 53;
 
     private GuideMenu(int syncId, Inventory inventory, SimpleContainer container) {
-        super(MenuType.GENERIC_9x5, syncId, inventory, container, 5);
+        super(MenuType.GENERIC_9x6, syncId, inventory, container, 6);
     }
 
-    public static void open(ServerPlayer player, Item helmet, Item chestplate, Item leggings, Item boots, Item voidSword) {
-        SimpleContainer c = new SimpleContainer(45);
+    public static void open(ServerPlayer player, Item helmet, Item chestplate, Item leggings, Item boots, Item voidSword, Item soulSword, Item stormKatana) {
+        SimpleContainer c = new SimpleContainer(54);
         row(c, 0, helmet,
                 info("TNT Circle", "Press R", "TNT around you, it won't hurt you", "Cooldown: 60s"),
                 info("Wind Burst", "Press G", "20 wind charges where you look", "Cooldown: 60s"));
@@ -40,9 +40,14 @@ public class GuideMenu extends ChestMenu {
                 info("Meteor Strike", "Press K", "Push enemies and call meteors", "Cooldown: 60s"),
                 info("Blast Proof", "Automatic", "Your own meteors won't hurt you"));
         row(c, 4, voidSword,
-                info("Nullify", "Hold the sword, press Z", "Blocks enemy abilities within 5 blocks", "30s, 10 mana + 1/s, cooldown 60s"),
-                info("Void Swap", "Press V", "Swap places with what you look at", "10 mana"));
-        c.setItem(4 * 9 + 3, info("Black Hole", "Hold B, aim with the mouse", "Release B to explode", "60 mana, cooldown 60s"));
+                info("Void: Nullify", "Right click", "Blocks enemy abilities within 5 blocks", "30s, 10 mana + 1/s"),
+                info("Void Swap", "Tap Shift", "Swap places with what you look at", "10 mana"));
+        c.setItem(4 * 9 + 3, info("Black Hole", "Shift + Right click", "Keep Shift held, aim with the mouse", "Release to explode, 60 mana"));
+        row(c, 5, soulSword,
+                info("Soul Mode", "Right click: homing soul", "Shift + Right click: warriors (5 souls)", "Kill to collect souls"),
+                info("Beast Mode", "Hold Shift 5s to switch", "Tap Shift: change beast", "Right click: summon / ride / merge"));
+        c.setItem(5 * 9 + 3, info("Nature Mode", "Right click: two spirits", "Shift + Right click: roots", "Tap Shift, then Shift + Right click: heal"));
+        c.setItem(5 * 9 + 4, info("Lightning Mode", "Hold Shift 5s to switch", "Double tap Shift: golem", "Shift + Right click in rain: DOMAIN"));
         ItemStack close = new ItemStack(Items.BARRIER);
         close.set(DataComponents.CUSTOM_NAME, Component.literal("Close").withStyle(ChatFormatting.RED));
         c.setItem(CLOSE_SLOT, close);
