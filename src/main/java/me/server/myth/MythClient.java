@@ -31,14 +31,14 @@ public class MythClient implements ClientModInitializer {
         for (int i = 0; i < names.length; i++) {
             keys[i] = key(names[i], codes[i], category);
         }
-        ClientTickEvents.END_CLIENT_TICK.register(client -> {
-            // الثقب الأسود: كي تطلق B ينفجر
-            boolean down = keys[7].isDown();
-            if (holding[0] && !down && client.player != null) ClientPlayNetworking.send(new AbilityPayload(8));
-            holding[0] = down;
-            for (int i = 0; i < keys.length; i++) {
-                while (keys[i].consumeClick()) {
-                    if (client.player != null) ClientPlayNetworking.send(new AbilityPayload(i));
+        KeyMapping activate = key("activate", GLFW.GLFW_KEY_LEFT_ALT, category);
+
+        // F5 بالسيف = تبدل المهارة (بلا سيف تبقى الكاميرا عادية)
+        ClientTickEvents.START_CLIENT_TICK.register(client -> {
+            boolean down = InputConstants.isKeyDown(client.getWindow(), GLFW.GLFW_KEY_F5);
+            if (holdsSword(client)) {
+                while (client.options.keyTogglePerspective.consumeClick()) {
+                    // ما نبدلوش الكاميرا
                 }
                 if (down && !f5Down && client.screen == null) send(10);
             }
@@ -47,6 +47,10 @@ public class MythClient implements ClientModInitializer {
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             if (client.player == null) return;
+            // الثقب الأسود: كي تطلق B ينفجر
+            boolean hole = keys[7].isDown();
+            if (holding[0] && !hole) send(8);
+            holding[0] = hole;
             for (int i = 0; i < keys.length; i++) {
                 while (keys[i].consumeClick()) send(i);
             }
